@@ -292,16 +292,21 @@ void Vocabulary::transform(const cv::Mat &features, int level,BoWVector &result,
         else  _transform2<L1_x32>(features,level,result,result2);
     }
     else if(features.type()==CV_32FC1){
+#if !defined(__ANDROID__) && !defined(__arm64__) && !defined(__arm__) && !defined(__aarch64__) && defined(USE_AVX)
         if( cpu_info->isSafeAVX() && _params._aligment%32==0){ //AVX version
             if ( _params._desc_size==256)  _transform2<L2_avx_8w>(features,level,result,result2);//specific for surf 256 bytes
             else  _transform2<L2_avx_generic>(features,level,result,result2);//any other
         }
-        if( cpu_info->isSafeSSE() && _params._aligment%16==0){//SSE version
+        else if( cpu_info->isSafeSSE() && cpu_info->HW_SSE3 && _params._aligment%16==0){//SSE version
             if ( _params._desc_size==256) _transform2<L2_sse3_16w>(features,level,result,result2);//specific for surf 256 bytes
             else _transform2<L2_se3_generic>(features,level,result,result2);//any other
         }
-        //generic version
-        _transform2<L2_generic>(features,level,result,result2);
+        else
+#endif
+        {
+            //generic version
+            _transform2<L2_generic>(features,level,result,result2);
+        }
     }
     else throw std::runtime_error("Vocabulary::transform invalid feature type. Should be CV_8UC1 or CV_32FC1");
 
@@ -348,16 +353,21 @@ BoWVector Vocabulary::transform(const cv::Mat &features)
         else  result=  _transform<L1_x32>(features );
     }
     else if(features.type()==CV_32FC1){
+#if !defined(__ANDROID__) && !defined(__arm64__) && !defined(__arm__) && !defined(__aarch64__) && defined(USE_AVX)
         if( cpu_info->isSafeAVX() && _params._aligment%32==0){ //AVX version
             if ( _params._desc_size==256) result= _transform<L2_avx_8w>(features);//specific for surf 256 bytes
             else result= _transform<L2_avx_generic>(features);//any other
         }
-        if( cpu_info->isSafeSSE() && _params._aligment%16==0){//SSE version
+        else if( cpu_info->isSafeSSE() && cpu_info->HW_SSE3 && _params._aligment%16==0){//SSE version
             if ( _params._desc_size==256) result= _transform<L2_sse3_16w>(features);//specific for surf 256 bytes
             else result=_transform<L2_se3_generic>(features);//any other
         }
-        //generic version
-        result=_transform<L2_generic>(features);
+        else
+#endif
+        {
+            //generic version
+            result=_transform<L2_generic>(features);
+        }
     }
     else throw std::runtime_error("Vocabulary::transform invalid feature type. Should be CV_8UC1 or CV_32FC1");
 

@@ -31,6 +31,8 @@ THE SOFTWARE.
 inline int omp_get_max_threads(){return 1;}
 inline int omp_get_thread_num(){return 0;}
 #endif
+#include <algorithm>
+#include <cmath>
 #include <iostream>
 using namespace std;
 namespace fbow{
@@ -95,6 +97,11 @@ void VocabularyCreator::create(fbow::Vocabulary &Voc, const std::vector<cv::Mat>
 
     //now, transform the tree into a vocabulary
     convertIntoVoc(Voc,desc_name);
+
+    //compute IDF weights (log(N / df)) on leaf nodes when multiple images are provided
+    if (_params.compute_idf) {
+        computeIDFWeights(Voc, features);
+    }
 }
 
 void VocabularyCreator::thread_consumer(int idx){
@@ -352,7 +359,131 @@ cv::Mat VocabularyCreator::meanValue_float( const std::vector<uint32_t>  &indice
     for(auto i:indices) mean +=  _features[i] ;
     mean*= 1./double( indices.size());
 
+    if (_params.normalize_float_centers) {
+        const double n = cv::norm(mean, cv::NORM_L2);
+        if (n > 1e-12) {
+            mean *= 1. / n;
+        }
+    }
+
     return mean;
+}
+
+void VocabularyCreator::computeIDFWeights(Vocabulary &Voc, const std::vector<cv::Mat> &features) {
+    std::vector<size_t> non_empty;
+    non_empty.reserve(features.size());
+    for (size_t i = 0; i < features.size(); ++i) {
+        if (features[i].rows > 0) {
+            non_empty.push_back(i);
+        }
+    }
+
+    const size_t N = non_empty.size();
+    if (N <= 1 || Voc.size() == 0) {
+        return;
+    }
+
+    // Find maximum leaf word ID across all vocabulary blocks
+    uint32_t max_word_id = 0;
+    size_t total_leaves = 0;
+    for (size_t b = 0; b < Voc.size(); ++b) {
+        auto binfo = Voc.getBlock(static_cast<uint32_t>(b));
+        for (int c = 0; c < binfo.getN(); ++c) {
+            auto* bn = binfo.getBlockNodeInfo(c);
+            if (bn->isleaf()) {
+                const uint32_t wid = bn->getId();
+                if (wid > max_word_id) {
+                    max_word_id = wid;
+                }
+                ++total_leaves;
+            }
+        }
+    }
+    if (total_leaves == 0) {
+        return;
+    }
+
+    const size_t num_words = static_cast<size_t>(max_word_id) + 1;
+    std::vector<uint32_t> word_df(num_words, 0);
+
+    // Warm up Voc.cpu_info on the main thread before spawning workers
+    (void)Voc.transform(features[non_empty[0]]);
+
+    const size_t num_threads = std::max<size_t>(1, std::min<size_t>(_params.nthreads, N));
+    if (num_threads == 1) {
+        for (size_t idx : non_empty) {
+            const BoWVector bv = Voc.transform(features[idx]);
+            for (const auto& entry : bv) {
+                if (entry.first < num_words) {
+                    ++word_df[entry.first];
+                }
+            }
+        }
+    }
+    else {
+        std::vector<std::vector<uint32_t>> local_dfs(num_threads, std::vector<uint32_t>(num_words, 0));
+        std::vector<std::thread> workers;
+        workers.reserve(num_threads);
+        for (size_t t = 0; t < num_threads; ++t) {
+            workers.emplace_back([&, t]() {
+                auto& ldf = local_dfs[t];
+                for (size_t i = t; i < N; i += num_threads) {
+                    const BoWVector bv = Voc.transform(features[non_empty[i]]);
+                    for (const auto& entry : bv) {
+                        if (entry.first < num_words) {
+                            ++ldf[entry.first];
+                        }
+                    }
+                }
+            });
+        }
+        for (auto& w : workers) {
+            w.join();
+        }
+        for (size_t t = 0; t < num_threads; ++t) {
+            const auto& ldf = local_dfs[t];
+            for (size_t wid = 0; wid < num_words; ++wid) {
+                word_df[wid] += ldf[wid];
+            }
+        }
+    }
+
+    const double log_N = std::log(static_cast<double>(N));
+    size_t nonzero_leaves = 0;
+    std::vector<float> weights;
+    if (_params.verbose) {
+        weights.reserve(total_leaves);
+    }
+    for (size_t b = 0; b < Voc.size(); ++b) {
+        auto binfo = Voc.getBlock(static_cast<uint32_t>(b));
+        for (int c = 0; c < binfo.getN(); ++c) {
+            auto* bn = binfo.getBlockNodeInfo(c);
+            if (bn->isleaf()) {
+                const uint32_t wid = bn->getId();
+                const uint32_t df = (wid < num_words) ? word_df[wid] : 0;
+                const float w = (df > 0)
+                                    ? static_cast<float>(log_N - std::log(static_cast<double>(df)))
+                                    : 0.0f;
+                bn->weight = w;
+                if (w > 0.0f) {
+                    ++nonzero_leaves;
+                }
+                if (_params.verbose) {
+                    weights.push_back(w);
+                }
+            }
+        }
+    }
+
+    if (_params.verbose && !weights.empty()) {
+        std::sort(weights.begin(), weights.end());
+        std::cout << "IDF weights computed: N=" << N
+                  << " leaves=" << total_leaves
+                  << " nonzero=" << nonzero_leaves
+                  << " min=" << weights.front()
+                  << " median=" << weights[weights.size() / 2]
+                  << " max=" << weights.back() << std::endl;
+    }
 }
 
 

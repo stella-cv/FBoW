@@ -56,6 +56,8 @@ public:
         uint32_t nthreads=1;
         int maxIters=11;
         bool verbose=false;
+        bool compute_idf=true;
+        bool normalize_float_centers=false;
     };
 
     //create this from a set of features
@@ -272,6 +274,7 @@ private:
 
     //------------
     void convertIntoVoc(Vocabulary &Voc, std::string dec_name);
+    void computeIDFWeights(Vocabulary &Voc, const std::vector<cv::Mat> &features);
 
 
     /**

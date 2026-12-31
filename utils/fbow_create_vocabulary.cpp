@@ -63,7 +63,7 @@ int main(int argc, char** argv) {
     try {
         CmdLineParser cml(argc, argv);
         if (cml["-h"] || argc < 3) {
-            std::cerr << "Usage: FEATURE_INPUT OUTPUT_VOCABULARY [-k K] [-l L] [-t NUM_THREADS] [--max-iters NUM_ITER] [-v]" << std::endl;
+            std::cerr << "Usage: FEATURE_INPUT OUTPUT_VOCABULARY [-k K] [-l L] [-t NUM_THREADS] [--max-iters NUM_ITER] [--no-idf] [--normalize-float] [-v]" << std::endl;
             std::cerr << std::endl;
             std::cerr << "Second step is creating the vocabulary of K^L from the set of features." << std::endl;
             std::cerr << "By default, we employ a random selection center without running a single iteration of the k means." << std::endl;
@@ -83,12 +83,17 @@ int main(int argc, char** argv) {
         params.nthreads = stoi(cml("-t", "4"));
         params.maxIters = std::stoi(cml("--max-iters", "0"));
         params.verbose = cml["-v"];
+        params.compute_idf = !cml["--no-idf"];
+        params.normalize_float_centers = cml["--normalize-float"];
 
         srand(0);
         fbow::VocabularyCreator vocab_creator;
         fbow::Vocabulary vocab;
 
-        std::cout << "creating a " << params.k << "^" << params.L << " vocabulary ..." << std::endl;
+        std::cout << "creating a " << params.k << "^" << params.L << " vocabulary "
+                  << "(idf=" << (params.compute_idf ? "on" : "off")
+                  << ", normalize_float=" << (params.normalize_float_centers ? "on" : "off")
+                  << ", max_iters=" << params.maxIters << ") ..." << std::endl;
 
         auto t_start = std::chrono::high_resolution_clock::now();
         vocab_creator.create(vocab, features, desc_name, params);
